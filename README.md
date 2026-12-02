@@ -1,5 +1,3 @@
-# GridPaint
-
 GridPaint is a small pixel art editor built with Rust and Macroquad. It provides a simple drawing canvas, a palette, color adjustment controls, canvas resizing, and PNG export.
 
 ## Features
