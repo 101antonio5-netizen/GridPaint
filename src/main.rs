@@ -40,6 +40,9 @@ async fn main() {
     let (mut hue, mut saturation, mut value) = rgb_to_hsv(base_color);
     let mut eraser_selected = false;
     let mut tools_open = false;
+    let mut zoom = 1.0_f32;
+    let mut canvas_offset = vec2(0.0, 0.0);
+    let mut pan_last_mouse = None;
     let mut status = "Left-click to draw. Right-click to erase.".to_owned();
 
     loop {
@@ -51,7 +54,7 @@ async fn main() {
         let display_size = (screen_width() - canvas_x - panel_width - 60.0)
             .min(screen_height() - 138.0)
             .max(1.0);
-        let mut cell_size = display_size / canvas_size as f32;
+        let canvas_view = Rect::new(canvas_x, canvas_y, display_size, display_size);
         let panel_x = canvas_x + display_size + 32.0;
 
         draw_text("PIXEL ART EDITOR", 28.0, 40.0, 26.0, WHITE);
@@ -64,6 +67,35 @@ async fn main() {
         );
 
         let mouse = mouse_position();
+        let mouse_position = vec2(mouse.0, mouse.1);
+        if canvas_view.contains(mouse_position) {
+            let wheel_delta = mouse_wheel().1;
+            if wheel_delta != 0.0 {
+                let next_zoom = (zoom * 1.1_f32.powf(wheel_delta)).clamp(1.0, 8.0);
+                canvas_offset = zoom_offset_at(
+                    canvas_offset,
+                    zoom,
+                    next_zoom,
+                    mouse_position - vec2(canvas_x, canvas_y),
+                );
+                zoom = next_zoom;
+                canvas_offset = clamp_canvas_offset(canvas_offset, display_size, zoom);
+            }
+        }
+
+        if is_mouse_button_pressed(MouseButton::Middle) && canvas_view.contains(mouse_position) {
+            pan_last_mouse = Some(mouse_position);
+        }
+        if is_mouse_button_down(MouseButton::Middle) {
+            if let Some(last_mouse) = pan_last_mouse {
+                canvas_offset += mouse_position - last_mouse;
+                canvas_offset = clamp_canvas_offset(canvas_offset, display_size, zoom);
+                pan_last_mouse = Some(mouse_position);
+            }
+        } else {
+            pan_last_mouse = None;
+        }
+
         let palette_y = canvas_y + 26.0;
         draw_text("NES Palette", panel_x, palette_y - 10.0, 20.0, WHITE);
         let in_palette = draw_palette(panel_x, palette_y, mouse, selected_palette);
@@ -119,7 +151,6 @@ async fn main() {
             {
                 pixels = resize_canvas(&pixels, canvas_size, size);
                 canvas_size = size;
-                cell_size = display_size / canvas_size as f32;
                 status = format!("Canvas resized to {size} x {size}.");
             }
         }
@@ -135,9 +166,9 @@ async fn main() {
         if tools_open {
             let tools_panel = Rect::new(
                 screen_width() - 236.0,
-                screen_height() - 222.0,
+                screen_height() - 260.0,
                 220.0,
-                164.0,
+                202.0,
             );
             draw_rectangle(
                 tools_panel.x,
@@ -172,7 +203,45 @@ async fn main() {
                 status = "Canvas cleared.".to_owned();
             }
 
-            let save_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 54.0, 200.0, 34.0);
+            let zoom_out_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 54.0, 48.0, 34.0);
+            draw_button(zoom_out_rect, "-", mouse);
+            if is_mouse_button_pressed(MouseButton::Left)
+                && zoom_out_rect.contains(vec2(mouse.0, mouse.1))
+            {
+                let next_zoom = (zoom / 1.25).max(1.0);
+                canvas_offset = zoom_offset_at(
+                    canvas_offset,
+                    zoom,
+                    next_zoom,
+                    vec2(display_size / 2.0, display_size / 2.0),
+                );
+                zoom = next_zoom;
+                canvas_offset = clamp_canvas_offset(canvas_offset, display_size, zoom);
+            }
+            draw_text(
+                &format!("{:.0}%", zoom * 100.0),
+                tools_panel.x + 72.0,
+                tools_panel.y + 77.0,
+                16.0,
+                WHITE,
+            );
+            let zoom_in_rect = Rect::new(tools_panel.x + 162.0, tools_panel.y + 54.0, 48.0, 34.0);
+            draw_button(zoom_in_rect, "+", mouse);
+            if is_mouse_button_pressed(MouseButton::Left)
+                && zoom_in_rect.contains(vec2(mouse.0, mouse.1))
+            {
+                let next_zoom = (zoom * 1.25).min(8.0);
+                canvas_offset = zoom_offset_at(
+                    canvas_offset,
+                    zoom,
+                    next_zoom,
+                    vec2(display_size / 2.0, display_size / 2.0),
+                );
+                zoom = next_zoom;
+                canvas_offset = clamp_canvas_offset(canvas_offset, display_size, zoom);
+            }
+
+            let save_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 98.0, 200.0, 34.0);
             draw_button(save_rect, "Save PNG  (S)", mouse);
             if is_mouse_button_pressed(MouseButton::Left)
                 && save_rect.contains(vec2(mouse.0, mouse.1))
@@ -186,14 +255,14 @@ async fn main() {
             draw_text(
                 "Left-click: draw   Right-click: erase",
                 tools_panel.x + 10.0,
-                tools_panel.y + 112.0,
+                tools_panel.y + 156.0,
                 13.0,
                 Color::from_rgba(190, 195, 207, 255),
             );
             draw_text(
-                "Choose a color or use the eraser.",
+                "Wheel: zoom   Middle-drag: pan",
                 tools_panel.x + 10.0,
-                tools_panel.y + 136.0,
+                tools_panel.y + 180.0,
                 13.0,
                 Color::from_rgba(190, 195, 207, 255),
             );
@@ -206,9 +275,14 @@ async fn main() {
             };
         }
 
-        draw_canvas(&pixels, canvas_x, canvas_y, cell_size, canvas_size);
+        let cell_size = display_size * zoom / canvas_size as f32;
+        let canvas_draw_x = canvas_x + canvas_offset.x;
+        let canvas_draw_y = canvas_y + canvas_offset.y;
+        draw_canvas(&pixels, canvas_draw_x, canvas_draw_y, cell_size, canvas_size);
 
-        if let Some((x, y)) = canvas_pixel(mouse, canvas_x, canvas_y, cell_size, canvas_size) {
+        if let Some((x, y)) =
+            canvas_pixel(mouse, canvas_draw_x, canvas_draw_y, cell_size, canvas_size)
+        {
             if is_mouse_button_down(MouseButton::Left) {
                 pixels[y * canvas_size + x] = if eraser_selected {
                     None
@@ -499,6 +573,19 @@ fn canvas_pixel(
     (column < canvas_size && row < canvas_size).then_some((column, row))
 }
 
+fn zoom_offset_at(offset: Vec2, old_zoom: f32, new_zoom: f32, anchor: Vec2) -> Vec2 {
+    let canvas_point = (anchor - offset) / old_zoom;
+    anchor - canvas_point * new_zoom
+}
+
+fn clamp_canvas_offset(offset: Vec2, view_size: f32, zoom: f32) -> Vec2 {
+    let min_offset = view_size * (1.0 - zoom);
+    vec2(
+        offset.x.clamp(min_offset, 0.0),
+        offset.y.clamp(min_offset, 0.0),
+    )
+}
+
 fn save_png(pixels: &[Option<[u8; 4]>], canvas_size: usize) -> Result<(), image::ImageError> {
     let mut image = RgbaImage::new(canvas_size as u32, canvas_size as u32);
     for (index, pixel) in pixels.iter().enumerate() {
@@ -525,4 +612,27 @@ fn resize_canvas(
         }
     }
     resized
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_keeps_the_canvas_point_under_the_anchor() {
+        let offset = vec2(-40.0, -20.0);
+        let anchor = vec2(150.0, 90.0);
+        let zoomed_offset = zoom_offset_at(offset, 2.0, 3.0, anchor);
+
+        assert_eq!((anchor - offset) / 2.0, (anchor - zoomed_offset) / 3.0);
+    }
+
+    #[test]
+    fn canvas_offset_stays_inside_the_view() {
+        assert_eq!(
+            clamp_canvas_offset(vec2(20.0, -500.0), 100.0, 3.0),
+            vec2(0.0, -200.0)
+        );
+        assert_eq!(clamp_canvas_offset(vec2(-20.0, 15.0), 100.0, 1.0), vec2(0.0, 0.0));
+    }
 }
