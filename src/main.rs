@@ -1,5 +1,6 @@
 use image::{Rgba, RgbaImage};
 use macroquad::prelude::*;
+use std::path::{Path, PathBuf};
 
 const PALETTE: [[u8; 4]; 64] = [
     [124, 124, 124, 255], [0, 0, 252, 255], [0, 0, 188, 255], [68, 40, 188, 255],
@@ -20,6 +21,16 @@ const PALETTE: [[u8; 4]; 64] = [
     [0, 252, 252, 255], [248, 216, 248, 255], [0, 0, 0, 255], [0, 0, 0, 255],
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Brush,
+    Bucket,
+    Spray,
+    Square,
+    Circle,
+    Eraser,
+}
+
 fn window_conf() -> Conf {
     Conf {
         window_title: "Pixel Art Editor".to_owned(),
@@ -38,12 +49,21 @@ async fn main() {
     let mut base_color = PALETTE[0];
     let mut selected_palette = Some(0);
     let (mut hue, mut saturation, mut value) = rgb_to_hsv(base_color);
-    let mut eraser_selected = false;
+    let mut selected_tool = Tool::Brush;
+    let mut shape_tool = None;
+    let mut shape_start = None;
+    let mut shape_end = None;
     let mut tools_open = false;
     let mut zoom = 1.0_f32;
     let mut canvas_offset = vec2(0.0, 0.0);
     let mut pan_last_mouse = None;
     let mut status = "Left-click to draw. Right-click to erase.".to_owned();
+    let brush_icon = Texture2D::from_file_with_format(include_bytes!("../brush.png"), Some(ImageFormat::Png));
+    let bucket_icon = Texture2D::from_file_with_format(include_bytes!("../bucket.png"), Some(ImageFormat::Png));
+    let spray_icon = Texture2D::from_file_with_format(include_bytes!("../spray.png"), Some(ImageFormat::Png));
+    brush_icon.set_filter(FilterMode::Nearest);
+    bucket_icon.set_filter(FilterMode::Nearest);
+    spray_icon.set_filter(FilterMode::Nearest);
 
     loop {
         clear_background(Color::from_rgba(27, 29, 38, 255));
@@ -105,7 +125,9 @@ async fn main() {
                 base_color = PALETTE[index];
                 selected_color = base_color;
                 (hue, saturation, value) = rgb_to_hsv(base_color);
-                eraser_selected = false;
+                if selected_tool == Tool::Eraser {
+                    selected_tool = Tool::Brush;
+                }
             }
         }
 
@@ -117,7 +139,9 @@ async fn main() {
             let mut adjusted = hsv_to_rgb(hue, saturation, value);
             adjusted[3] = base_color[3];
             selected_color = adjusted;
-            eraser_selected = false;
+            if selected_tool == Tool::Eraser {
+                selected_tool = Tool::Brush;
+            }
         }
 
         let saturation_rect = draw_saturation_picker(
@@ -137,7 +161,9 @@ async fn main() {
             let mut adjusted = hsv_to_rgb(hue, saturation, value);
             adjusted[3] = base_color[3];
             selected_color = adjusted;
-            eraser_selected = false;
+            if selected_tool == Tool::Eraser {
+                selected_tool = Tool::Brush;
+            }
         }
 
         let size_label_y = palette_y + 311.0;
@@ -165,10 +191,10 @@ async fn main() {
 
         if tools_open {
             let tools_panel = Rect::new(
-                screen_width() - 236.0,
-                screen_height() - 260.0,
-                220.0,
-                202.0,
+                screen_width() - 260.0,
+                screen_height() - 358.0,
+                244.0,
+                300.0,
             );
             draw_rectangle(
                 tools_panel.x,
@@ -186,16 +212,40 @@ async fn main() {
                 Color::from_rgba(103, 110, 130, 255),
             );
 
-            let eraser_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 10.0, 90.0, 34.0);
-            draw_button(eraser_rect, "Eraser", mouse);
-            if is_mouse_button_pressed(MouseButton::Left)
-                && eraser_rect.contains(vec2(mouse.0, mouse.1))
-            {
-                eraser_selected = true;
+            let brush_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 10.0, 70.0, 34.0);
+            draw_tool_button(brush_rect, "Brush", Some(&brush_icon), selected_tool == Tool::Brush, mouse);
+            if is_mouse_button_pressed(MouseButton::Left) && brush_rect.contains(mouse_position) {
+                selected_tool = Tool::Brush;
+            }
+            let bucket_rect = Rect::new(tools_panel.x + 87.0, tools_panel.y + 10.0, 70.0, 34.0);
+            draw_tool_button(bucket_rect, "Bucket", Some(&bucket_icon), selected_tool == Tool::Bucket, mouse);
+            if is_mouse_button_pressed(MouseButton::Left) && bucket_rect.contains(mouse_position) {
+                selected_tool = Tool::Bucket;
+            }
+            let spray_rect = Rect::new(tools_panel.x + 164.0, tools_panel.y + 10.0, 70.0, 34.0);
+            draw_tool_button(spray_rect, "Spray", Some(&spray_icon), selected_tool == Tool::Spray, mouse);
+            if is_mouse_button_pressed(MouseButton::Left) && spray_rect.contains(mouse_position) {
+                selected_tool = Tool::Spray;
             }
 
-            let clear_rect = Rect::new(tools_panel.x + 110.0, tools_panel.y + 10.0, 100.0, 34.0);
-            draw_button(clear_rect, "Clear", mouse);
+            let square_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 52.0, 108.0, 34.0);
+            draw_tool_button(square_rect, "Square", None, selected_tool == Tool::Square, mouse);
+            if is_mouse_button_pressed(MouseButton::Left) && square_rect.contains(mouse_position) {
+                selected_tool = Tool::Square;
+            }
+            let circle_rect = Rect::new(tools_panel.x + 126.0, tools_panel.y + 52.0, 108.0, 34.0);
+            draw_tool_button(circle_rect, "Circle", None, selected_tool == Tool::Circle, mouse);
+            if is_mouse_button_pressed(MouseButton::Left) && circle_rect.contains(mouse_position) {
+                selected_tool = Tool::Circle;
+            }
+
+            let eraser_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 94.0, 108.0, 34.0);
+            draw_tool_button(eraser_rect, "Eraser", None, selected_tool == Tool::Eraser, mouse);
+            if is_mouse_button_pressed(MouseButton::Left) && eraser_rect.contains(mouse_position) {
+                selected_tool = Tool::Eraser;
+            }
+            let clear_rect = Rect::new(tools_panel.x + 126.0, tools_panel.y + 94.0, 108.0, 34.0);
+            draw_menu_button(clear_rect, "Clear", mouse);
             if is_mouse_button_pressed(MouseButton::Left)
                 && clear_rect.contains(vec2(mouse.0, mouse.1))
             {
@@ -203,8 +253,8 @@ async fn main() {
                 status = "Canvas cleared.".to_owned();
             }
 
-            let zoom_out_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 54.0, 48.0, 34.0);
-            draw_button(zoom_out_rect, "-", mouse);
+            let zoom_out_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 136.0, 48.0, 34.0);
+            draw_menu_button(zoom_out_rect, "-", mouse);
             if is_mouse_button_pressed(MouseButton::Left)
                 && zoom_out_rect.contains(vec2(mouse.0, mouse.1))
             {
@@ -220,13 +270,13 @@ async fn main() {
             }
             draw_text(
                 &format!("{:.0}%", zoom * 100.0),
-                tools_panel.x + 72.0,
-                tools_panel.y + 77.0,
-                16.0,
+                tools_panel.x + 91.0,
+                tools_panel.y + 159.0,
+                14.0,
                 WHITE,
             );
-            let zoom_in_rect = Rect::new(tools_panel.x + 162.0, tools_panel.y + 54.0, 48.0, 34.0);
-            draw_button(zoom_in_rect, "+", mouse);
+            let zoom_in_rect = Rect::new(tools_panel.x + 186.0, tools_panel.y + 136.0, 48.0, 34.0);
+            draw_menu_button(zoom_in_rect, "+", mouse);
             if is_mouse_button_pressed(MouseButton::Left)
                 && zoom_in_rect.contains(vec2(mouse.0, mouse.1))
             {
@@ -241,13 +291,14 @@ async fn main() {
                 canvas_offset = clamp_canvas_offset(canvas_offset, display_size, zoom);
             }
 
-            let save_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 98.0, 200.0, 34.0);
-            draw_button(save_rect, "Save PNG  (S)", mouse);
+            let save_rect = Rect::new(tools_panel.x + 10.0, tools_panel.y + 178.0, 224.0, 34.0);
+            draw_menu_button(save_rect, "Save As PNG  (S)", mouse);
             if is_mouse_button_pressed(MouseButton::Left)
                 && save_rect.contains(vec2(mouse.0, mouse.1))
             {
-                status = match save_png(&pixels, canvas_size) {
-                    Ok(()) => "Saved pixel-art.png".to_owned(),
+                status = match save_as_png(&pixels, canvas_size) {
+                    Ok(Some(path)) => format!("Saved {}", path.display()),
+                    Ok(None) => "Save cancelled.".to_owned(),
                     Err(error) => format!("Could not save PNG: {error}"),
                 };
             }
@@ -255,22 +306,23 @@ async fn main() {
             draw_text(
                 "Left-click: draw   Right-click: erase",
                 tools_panel.x + 10.0,
-                tools_panel.y + 156.0,
-                13.0,
+                tools_panel.y + 238.0,
+                12.0,
                 Color::from_rgba(190, 195, 207, 255),
             );
             draw_text(
-                "Wheel: zoom   Middle-drag: pan",
+                "Drag square/circle to draw a shape",
                 tools_panel.x + 10.0,
-                tools_panel.y + 180.0,
-                13.0,
+                tools_panel.y + 260.0,
+                12.0,
                 Color::from_rgba(190, 195, 207, 255),
             );
         }
 
         if is_key_pressed(KeyCode::S) {
-            status = match save_png(&pixels, canvas_size) {
-                Ok(()) => "Saved pixel-art.png".to_owned(),
+            status = match save_as_png(&pixels, canvas_size) {
+                Ok(Some(path)) => format!("Saved {}", path.display()),
+                Ok(None) => "Save cancelled.".to_owned(),
                 Err(error) => format!("Could not save PNG: {error}"),
             };
         }
@@ -278,21 +330,71 @@ async fn main() {
         let cell_size = display_size * zoom / canvas_size as f32;
         let canvas_draw_x = canvas_x + canvas_offset.x;
         let canvas_draw_y = canvas_y + canvas_offset.y;
-        draw_canvas(&pixels, canvas_draw_x, canvas_draw_y, cell_size, canvas_size);
+        let current_pixel = canvas_pixel(mouse, canvas_draw_x, canvas_draw_y, cell_size, canvas_size);
+        if is_mouse_button_pressed(MouseButton::Left) {
+            if let Some(point) = current_pixel {
+                if matches!(selected_tool, Tool::Square | Tool::Circle) {
+                    shape_start = Some(point);
+                    shape_end = Some(point);
+                    shape_tool = Some(selected_tool);
+                } else if selected_tool == Tool::Bucket {
+                    fill_bucket(&mut pixels, canvas_size, point, Some(selected_color));
+                }
+            }
+        }
 
-        if let Some((x, y)) =
-            canvas_pixel(mouse, canvas_draw_x, canvas_draw_y, cell_size, canvas_size)
-        {
-            if is_mouse_button_down(MouseButton::Left) {
-                pixels[y * canvas_size + x] = if eraser_selected {
-                    None
-                } else {
-                    Some(selected_color)
-                };
-            } else if is_mouse_button_down(MouseButton::Right) {
+        if is_mouse_button_down(MouseButton::Left) {
+            if matches!(selected_tool, Tool::Square | Tool::Circle) {
+                if let Some(point) = current_pixel {
+                    shape_end = Some(point);
+                }
+            } else if let Some((x, y)) = current_pixel {
+                match selected_tool {
+                    Tool::Brush => pixels[y * canvas_size + x] = Some(selected_color),
+                    Tool::Spray => apply_spray(&mut pixels, canvas_size, x, y, selected_color),
+                    Tool::Eraser => pixels[y * canvas_size + x] = None,
+                    Tool::Bucket | Tool::Square | Tool::Circle => {}
+                }
+            }
+        }
+
+        if is_mouse_button_down(MouseButton::Right) {
+            if let Some((x, y)) = current_pixel {
                 pixels[y * canvas_size + x] = None;
             }
         }
+
+        let mut display_pixels = pixels.clone();
+        if let (Some(start), Some(end), Some(shape)) = (shape_start, shape_end, shape_tool) {
+            if is_mouse_button_down(MouseButton::Left) {
+                let mut preview_color = selected_color;
+                preview_color[3] = 160;
+                apply_shape(
+                    &mut display_pixels,
+                    canvas_size,
+                    start,
+                    end,
+                    shape,
+                    Some(preview_color),
+                );
+            }
+            if is_mouse_button_released(MouseButton::Left) {
+                apply_shape(
+                    &mut pixels,
+                    canvas_size,
+                    start,
+                    end,
+                    shape,
+                    Some(selected_color),
+                );
+                shape_start = None;
+                shape_end = None;
+                shape_tool = None;
+                display_pixels.clone_from(&pixels);
+            }
+        }
+
+        draw_canvas(&display_pixels, canvas_draw_x, canvas_draw_y, cell_size, canvas_size);
 
         draw_text(
             &status,
@@ -524,6 +626,14 @@ fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> [u8; 4] {
 }
 
 fn draw_button(rect: Rect, label: &str, mouse: (f32, f32)) {
+    draw_button_with_size(rect, label, mouse, 16);
+}
+
+fn draw_menu_button(rect: Rect, label: &str, mouse: (f32, f32)) {
+    draw_button_with_size(rect, label, mouse, 14);
+}
+
+fn draw_button_with_size(rect: Rect, label: &str, mouse: (f32, f32), font_size: u16) {
     let hovered = rect.contains(vec2(mouse.0, mouse.1));
     draw_rectangle(
         rect.x,
@@ -544,14 +654,163 @@ fn draw_button(rect: Rect, label: &str, mouse: (f32, f32)) {
         1.0,
         Color::from_rgba(103, 110, 130, 255),
     );
-    let text_size = measure_text(label, None, 16, 1.0);
+    let text_size = measure_text(label, None, font_size, 1.0);
     draw_text(
         label,
         rect.x + (rect.w - text_size.width) / 2.0,
         rect.y + (rect.h + text_size.height) / 2.0 - 3.0,
-        16.0,
+        font_size as f32,
         WHITE,
     );
+}
+
+fn draw_tool_button(
+    rect: Rect,
+    label: &str,
+    icon: Option<&Texture2D>,
+    selected: bool,
+    mouse: (f32, f32),
+) {
+    let hovered = rect.contains(vec2(mouse.0, mouse.1));
+    draw_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        if selected {
+            Color::from_rgba(74, 81, 102, 255)
+        } else if hovered {
+            Color::from_rgba(64, 70, 88, 255)
+        } else {
+            Color::from_rgba(53, 58, 74, 255)
+        },
+    );
+    draw_rectangle_lines(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        if selected { 2.0 } else { 1.0 },
+        if selected {
+            Color::from_rgba(190, 204, 255, 255)
+        } else {
+            Color::from_rgba(103, 110, 130, 255)
+        },
+    );
+
+    if let Some(icon) = icon {
+        draw_texture_ex(
+            icon,
+            rect.x + 6.0,
+            rect.y + 7.0,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(20.0, 20.0)),
+                ..Default::default()
+            },
+        );
+        draw_text(label, rect.x + 30.0, rect.y + 22.0, 12.0, WHITE);
+    } else {
+        let text_size = measure_text(label, None, 14, 1.0);
+        draw_text(
+            label,
+            rect.x + (rect.w - text_size.width) / 2.0,
+            rect.y + (rect.h + text_size.height) / 2.0 - 3.0,
+            14.0,
+            WHITE,
+        );
+    }
+}
+
+fn fill_bucket(
+    pixels: &mut [Option<[u8; 4]>],
+    canvas_size: usize,
+    start: (usize, usize),
+    color: Option<[u8; 4]>,
+) {
+    let (start_x, start_y) = start;
+    if start_x >= canvas_size || start_y >= canvas_size {
+        return;
+    }
+
+    let start_index = start_y * canvas_size + start_x;
+    let target = pixels[start_index];
+    if target == color {
+        return;
+    }
+
+    let mut pending = vec![start];
+    while let Some((x, y)) = pending.pop() {
+        let index = y * canvas_size + x;
+        if pixels[index] != target {
+            continue;
+        }
+        pixels[index] = color;
+
+        if x > 0 {
+            pending.push((x - 1, y));
+        }
+        if x + 1 < canvas_size {
+            pending.push((x + 1, y));
+        }
+        if y > 0 {
+            pending.push((x, y - 1));
+        }
+        if y + 1 < canvas_size {
+            pending.push((x, y + 1));
+        }
+    }
+}
+
+fn apply_spray(
+    pixels: &mut [Option<[u8; 4]>],
+    canvas_size: usize,
+    x: usize,
+    y: usize,
+    color: [u8; 4],
+) {
+    let spray_x = x + macroquad::rand::gen_range(0, 2);
+    let spray_y = y + macroquad::rand::gen_range(0, 2);
+    if spray_x < canvas_size && spray_y < canvas_size {
+        pixels[spray_y * canvas_size + spray_x] = Some(color);
+    }
+}
+
+fn apply_shape(
+    pixels: &mut [Option<[u8; 4]>],
+    canvas_size: usize,
+    start: (usize, usize),
+    end: (usize, usize),
+    shape: Tool,
+    color: Option<[u8; 4]>,
+) {
+    if !matches!(shape, Tool::Square | Tool::Circle) {
+        return;
+    }
+
+    let min_x = start.0.min(end.0);
+    let max_x = start.0.max(end.0).min(canvas_size.saturating_sub(1));
+    let min_y = start.1.min(end.1);
+    let max_y = start.1.max(end.1).min(canvas_size.saturating_sub(1));
+    if min_x >= canvas_size || min_y >= canvas_size {
+        return;
+    }
+
+    let center_x = (min_x as f32 + max_x as f32) / 2.0;
+    let center_y = (min_y as f32 + max_y as f32) / 2.0;
+    let radius_x = ((max_x - min_x) as f32 / 2.0).max(1.0);
+    let radius_y = ((max_y - min_y) as f32 / 2.0).max(1.0);
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let in_shape = shape == Tool::Square
+                || ((x as f32 - center_x) / radius_x).powi(2)
+                    + ((y as f32 - center_y) / radius_y).powi(2)
+                    <= 1.0;
+            if in_shape {
+                pixels[y * canvas_size + x] = color;
+            }
+        }
+    }
 }
 
 fn canvas_pixel(
@@ -586,7 +845,11 @@ fn clamp_canvas_offset(offset: Vec2, view_size: f32, zoom: f32) -> Vec2 {
     )
 }
 
-fn save_png(pixels: &[Option<[u8; 4]>], canvas_size: usize) -> Result<(), image::ImageError> {
+fn save_png(
+    pixels: &[Option<[u8; 4]>],
+    canvas_size: usize,
+    path: &Path,
+) -> Result<(), image::ImageError> {
     let mut image = RgbaImage::new(canvas_size as u32, canvas_size as u32);
     for (index, pixel) in pixels.iter().enumerate() {
         let color = pixel.unwrap_or([0, 0, 0, 0]);
@@ -596,7 +859,31 @@ fn save_png(pixels: &[Option<[u8; 4]>], canvas_size: usize) -> Result<(), image:
             Rgba(color),
         );
     }
-    image.save("pixel-art.png")
+    image.save(path)
+}
+
+fn save_as_png(
+    pixels: &[Option<[u8; 4]>],
+    canvas_size: usize,
+) -> Result<Option<PathBuf>, image::ImageError> {
+    let Some(path) = tinyfiledialogs::save_file_dialog("Save pixel art as PNG", "pixel-art.png")
+    else {
+        return Ok(None);
+    };
+    let path = ensure_png_extension(PathBuf::from(path));
+    save_png(pixels, canvas_size, &path)?;
+    Ok(Some(path))
+}
+
+fn ensure_png_extension(mut path: PathBuf) -> PathBuf {
+    let has_png_extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
+    if !has_png_extension {
+        path.set_extension("png");
+    }
+    path
 }
 
 fn resize_canvas(
@@ -634,5 +921,71 @@ mod tests {
             vec2(0.0, -200.0)
         );
         assert_eq!(clamp_canvas_offset(vec2(-20.0, 15.0), 100.0, 1.0), vec2(0.0, 0.0));
+    }
+
+    #[test]
+    fn bucket_fills_only_the_connected_region() {
+        let boundary = Some([255, 0, 0, 255]);
+        let fill = Some([0, 0, 255, 255]);
+        let mut pixels = vec![
+            None,
+            None,
+            boundary,
+            None,
+            boundary,
+            None,
+            boundary,
+            None,
+            None,
+        ];
+
+        fill_bucket(&mut pixels, 3, (0, 0), fill);
+
+        assert_eq!(
+            pixels,
+            vec![fill, fill, boundary, fill, boundary, None, boundary, None, None]
+        );
+    }
+
+    #[test]
+    fn square_and_circle_shapes_fill_expected_pixels() {
+        let color = Some([1, 2, 3, 255]);
+        let mut square = vec![None; 25];
+        apply_shape(&mut square, 5, (1, 1), (3, 3), Tool::Square, color);
+        assert_eq!(square.iter().filter(|pixel| **pixel == color).count(), 9);
+
+        let mut circle = vec![None; 25];
+        apply_shape(&mut circle, 5, (1, 1), (3, 3), Tool::Circle, color);
+        assert_eq!(circle.iter().filter(|pixel| **pixel == color).count(), 5);
+    }
+
+    #[test]
+    fn png_extension_is_added_or_normalized() {
+        assert_eq!(
+            ensure_png_extension(PathBuf::from("/tmp/artwork")),
+            PathBuf::from("/tmp/artwork.png")
+        );
+        assert_eq!(
+            ensure_png_extension(PathBuf::from("/tmp/artwork.PNG")),
+            PathBuf::from("/tmp/artwork.PNG")
+        );
+        assert_eq!(
+            ensure_png_extension(PathBuf::from("/tmp/artwork.jpg")),
+            PathBuf::from("/tmp/artwork.png")
+        );
+    }
+
+    #[test]
+    fn png_is_written_to_the_requested_path() {
+        let path =
+            std::env::temp_dir().join(format!("pixel-art-editor-test-{}.png", std::process::id()));
+        let pixels = [Some([12, 34, 56, 255]), None];
+
+        save_png(&pixels, 2, &path).unwrap();
+        let exported = image::open(&path).unwrap().to_rgba8();
+
+        assert_eq!(exported.get_pixel(0, 0).0, [12, 34, 56, 255]);
+        assert_eq!(exported.get_pixel(1, 0).0, [0, 0, 0, 0]);
+        std::fs::remove_file(path).unwrap();
     }
 }
